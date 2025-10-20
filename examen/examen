@@ -1,0 +1,175 @@
+CREATE DATABASE movierental;
+
+CREATE TABLE clientes (
+    id_cliente SERIAL PRIMARY KEY,
+    nombre VARCHAR(50) NOT NULL,
+    apellido VARCHAR(50) NOT NULL,
+    email VARCHAR(100) UNIQUE NOT NULL,
+    telefono VARCHAR(20),
+    direccion TEXT,
+    fecha_registro DATE NOT NULL DEFAULT CURRENT_DATE,
+    CHECK (email LIKE '%@%')
+);
+
+CREATE TABLE categorias (
+    id_categoria SERIAL PRIMARY KEY,
+    nombre VARCHAR(50) UNIQUE NOT NULL
+);
+
+CREATE TABLE peliculas (
+    id_pelicula SERIAL PRIMARY KEY,
+    titulo VARCHAR(100) NOT NULL,
+    descripcion TEXT,
+    anio_lanzamiento INTEGER NOT NULL CHECK (anio_lanzamiento >= 1900),
+    duracion INTEGER CHECK (duracion > 0),
+    precio_alquiler NUMERIC(5,2) NOT NULL CHECK (precio_alquiler > 0),
+    id_categoria INTEGER REFERENCES categorias(id_categoria) ON DELETE SET NULL
+);
+
+CREATE TABLE sucursales (
+    id_sucursal SERIAL PRIMARY KEY,
+    nombre VARCHAR(100) NOT NULL,
+    direccion TEXT NOT NULL,
+    telefono VARCHAR(20)
+);
+
+CREATE TABLE inventarios (
+    id_inventario SERIAL PRIMARY KEY,
+    id_pelicula INTEGER NOT NULL REFERENCES peliculas(id_pelicula) ON DELETE CASCADE,
+    id_sucursal INTEGER NOT NULL REFERENCES sucursales(id_sucursal) ON DELETE CASCADE,
+    cantidad INTEGER NOT NULL CHECK (cantidad >= 0),
+    UNIQUE (id_pelicula, id_sucursal)
+);
+
+CREATE TABLE alquileres (
+    id_alquiler SERIAL PRIMARY KEY,
+    id_cliente INTEGER NOT NULL REFERENCES clientes(id_cliente) ON DELETE CASCADE,
+    id_inventario INTEGER NOT NULL REFERENCES inventarios(id_inventario) ON DELETE CASCADE,
+    fecha_alquiler DATE NOT NULL DEFAULT CURRENT_DATE,
+    fecha_devolucion DATE,
+    costo NUMERIC(5,2) NOT NULL CHECK (costo > 0),
+    CHECK (fecha_devolucion IS NULL OR fecha_devolucion >= fecha_alquiler)
+);
+
+CREATE TABLE pagos (
+    id_pago SERIAL PRIMARY KEY,
+    id_alquiler INTEGER NOT NULL REFERENCES alquileres(id_alquiler) ON DELETE CASCADE,
+    monto NUMERIC(5,2) NOT NULL CHECK (monto > 0),
+    fecha_pago DATE NOT NULL DEFAULT CURRENT_DATE
+);
+
+INSERT INTO categorias (nombre) VALUES
+('Acción'),
+('Comedia'),
+('Drama'),
+('Terror'),
+('Ciencia Ficción'),
+('Romance'),
+('Animación');
+
+INSERT INTO peliculas (titulo, descripcion, anio_lanzamiento, duracion, precio_alquiler, id_categoria) VALUES
+('El Caballero Oscuro', 'Un superhéroe ficticio lucha contra un villano en una ciudad imaginaria.', 2008, 152, 15000, 1),
+('El Origen', 'Un ladrón inventado entra en mundos oníricos para obtener información secreta.', 2010, 148, 20000, 5),
+('Forrest Gump', 'La vida de un personaje imaginario con aventuras falsas.', 1994, 142, 18000, 3),
+('Toy Story', 'Juguetes animados en un mundo ficticio.', 1995, 81, 12000, 7),
+('Titanic', 'Romance en un barco legendario inventado.', 1997, 195, 25000, 6);
+
+INSERT INTO sucursales (nombre, direccion, telefono) VALUES
+('Sucursal Centro', 'Calle Principal 123, Ciudad Central', '555-0101'),
+('Sucursal Norte', ' Norte 456, Ciudad Norte', '555-0202'),
+('Sucursal Sur', ' Sur 789, Ciudad Sur', '555-0303');
+
+INSERT INTO clientes (nombre, apellido, email, telefono, direccion, fecha_registro) VALUES
+('Juan', 'Pérez', 'juan.perez@email.com', '555-1001', 'Calle 1, Ciudad', '2023-01-15'),
+('María', 'García', 'maria.garcia@email.com', '555-1002', 'Calle 2, Ciudad', '2023-02-20'),
+('Carlos', 'López', 'carlos.lopez@email.com', '555-1003', 'Calle 3, Ciudad', '2023-03-10'),
+('Ana', 'Martínez', 'ana.martinez@email.com', '555-1004', 'Calle 4, Ciudad', '2023-04-05'),
+('Luis', 'Rodríguez', 'luis.rodriguez@email.com', '555-1005', 'Calle 5, Ciudad', '2023-05-12');
+
+INSERT INTO inventarios (id_pelicula, id_sucursal, cantidad) VALUES
+(1, 1, 5), (1, 2, 3), (2, 1, 4), (2, 3, 2),
+(3, 2, 6), (3, 1, 1), (4, 1, 3), (4, 3, 2),
+(5, 3, 4), (5, 1, 2);
+
+INSERT INTO alquileres (id_cliente, id_inventario, fecha_alquiler, fecha_devolucion, costo) VALUES
+(1, 1, '2023-11-01', '2023-11-03', 150000),
+(2, 3, '2023-11-02', '2023-11-04', 200000),
+(3, 5, '2023-11-03', '2023-11-05', 180000),
+(4, 7, '2023-11-04', '2023-11-06', 120000),
+(5, 9, '2023-11-05', '2023-11-07', 250000);
+
+INSERT INTO pagos (id_alquiler, monto, fecha_pago) VALUES
+(1, 110000, '2023-11-01'),
+(2, 2100000, '2023-11-02'),
+(3, 118000, '2023-11-03'),
+(4, 120000, '2023-11-04'),
+(5, 255000, '2023-11-05');
+
+CREATE OR REPLACE PROCEDURE registrar_pago(
+    p_id_alquiler INT,
+    p_monto NUMERIC
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_alquiler_exists BOOLEAN;
+    v_monto_valido BOOLEAN := FALSE;
+BEGIN
+    SELECT EXISTS(SELECT 1 FROM alquileres WHERE id_alquiler = p_id_alquiler) INTO v_alquiler_exists;
+
+    IF NOT v_alquiler_exists THEN
+        RAISE EXCEPTION 'El alquiler con ID % no existe.', p_id_alquiler;
+    END IF;
+
+    IF p_monto <= 0 THEN
+        RAISE EXCEPTION 'El monto debe ser positivo. Monto proporcionado: %', p_monto;
+    END IF;
+
+    BEGIN
+        INSERT INTO pagos (id_alquiler, monto, fecha_pago)
+        VALUES (p_id_alquiler, p_monto, CURRENT_DATE);
+
+        COMMIT;
+
+        RAISE NOTICE 'Pago registrado exitosamente para el alquiler ID % con monto %.', p_id_alquiler, p_monto;
+    EXCEPTION
+        WHEN OTHERS THEN
+            ROLLBACK;
+            RAISE EXCEPTION 'Error al registrar el pago: %', SQLERRM;
+    END;
+END;
+$$;
+
+SELECT s.nombre AS sucursal, SUM(p.monto) AS ingresos_totales
+FROM sucursales s
+JOIN inventarios i ON s.id_sucursal = i.id_sucursal
+JOIN alquileres a ON i.id_inventario = a.id_inventario
+JOIN pagos p ON a.id_alquiler = p.id_alquiler
+WHERE p.fecha_pago >= CURRENT_DATE - INTERVAL '1 month'
+GROUP BY s.id_sucursal, s.nombre
+ORDER BY ingresos_totales DESC;
+
+SELECT c.nombre, c.apellido, SUM(p.monto) AS total_pagos
+FROM clientes c
+JOIN alquileres a ON c.id_cliente = a.id_cliente
+JOIN pagos p ON a.id_alquiler = p.id_alquiler
+GROUP BY c.id_cliente, c.nombre, c.apellido
+ORDER BY total_pagos DESC
+LIMIT 1;
+
+SELECT cat.nombre AS genero,
+       COUNT(a.id_alquiler) AS alquileres,
+       ROUND((COUNT(a.id_alquiler) * 100.0 / (SELECT COUNT(*) FROM alquileres)), 2) AS porcentaje
+FROM categorias cat
+LEFT JOIN peliculas pel ON cat.id_categoria = pel.id_categoria
+LEFT JOIN inventarios i ON pel.id_pelicula = i.id_pelicula
+LEFT JOIN alquileres a ON i.id_inventario = a.id_inventario
+GROUP BY cat.id_categoria, cat.nombre
+ORDER BY porcentaje DESC;
+
+SELECT s.nombre AS sucursal, COUNT(a.id_alquiler) AS numero_alquileres
+FROM sucursales s
+JOIN inventarios i ON s.id_sucursal = i.id_sucursal
+JOIN alquileres a ON i.id_inventario = a.id_inventario
+GROUP BY s.id_sucursal, s.nombre
+ORDER BY numero_alquileres DESC;
